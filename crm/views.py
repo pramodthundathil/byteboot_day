@@ -28,6 +28,7 @@ from crm.services import (
     generate_crm_pdf_report
 )
 from tenants.decorators import require_permission
+from crm import profit_sync
 from tenants.models import AuditEvent, CompanyMembership
 
 
@@ -61,6 +62,12 @@ def can_delete_lead(user, membership):
     ):
         return True
     return False
+
+
+def _push_to_profit(request, lead):
+    """Push a ProFit lead and warn when ProFit cannot be reached (a retry job picks it up)."""
+    if profit_sync.is_configured() and not profit_sync.push_lead(lead):
+        messages.warning(request, "Saved, but ProFit could not be reached. The lead will sync on the next retry.")
 
 
 def get_assignable_users(company):
@@ -386,6 +393,9 @@ def lead_create(request):
 
         # Next follow-up date parsing
         status = request.POST.get('status', 'NEW')
+        sync_to_profit = request.POST.get('sync_to_profit') == 'on' and profit_sync.gym_crm_enabled(company)
+        if status not in dict(Lead.STATUS_CHOICES) or status == 'TRIAL' or (sync_to_profit and status == 'WON'):
+            status = 'NEW'  # Trial / ProFit conversion only happen through their actions
         next_fup_str = request.POST.get('next_followup_date')
         next_fup = None
         if status != 'LOST' and next_fup_str:
@@ -408,13 +418,22 @@ def lead_create(request):
             service_interested=request.POST.get('service_interested', 'Software Development ERP'),
             estimated_value=Decimal(request.POST.get('estimated_value', '0.00') or '0.00'),
             priority=request.POST.get('priority', 'MEDIUM'),
-            status=request.POST.get('status', 'NEW'),
-            pipeline_stage=request.POST.get('status', 'NEW'),
+            status=status,
+            pipeline_stage=status,
             notes=request.POST.get('notes', ''),
             next_followup_date=next_fup,
             created_by=request.user,
             assigned_to=assigned_user
         )
+
+        if sync_to_profit:
+            if not request.POST.get('service_interested', '').strip() or lead.service_interested == 'Software Development ERP':
+                lead.service_interested = profit_sync.SERVICE_LABEL
+                lead.industry = lead.industry or 'Fitness'
+                lead.save(update_fields=['service_interested', 'industry'])
+            profit_sync.enable_sync(lead)
+            profit_sync.mark_changed(lead)
+            _push_to_profit(request, lead)
 
         AuditEvent.log(
             company=company,
@@ -431,6 +450,11 @@ def lead_create(request):
         )
 
         messages.success(request, f"Lead {lead.lead_number} ({lead.company_name}) created and assigned successfully.")
+        after_save = request.POST.get('after_save')
+        if sync_to_profit and after_save == 'trial':
+            return redirect('crm:lead_profit_trial', lead_id=lead.id)
+        if sync_to_profit and after_save == 'convert':
+            return redirect('crm:lead_profit_convert', lead_id=lead.id)
         return redirect('crm:lead_detail', lead_id=lead.id)
 
     assignable_users = get_assignable_users(company) if admin_mode else []
@@ -438,7 +462,8 @@ def lead_create(request):
     return render(request, 'crm/lead_form.html', {
         'is_admin': admin_mode,
         'assignable_users': assignable_users,
-        'status_choices': Lead.STATUS_CHOICES,
+        'status_choices': profit_sync.manual_status_choices(),
+        'profit_sync_configured': profit_sync.is_configured(),
         'priority_choices': Lead.PRIORITY_CHOICES,
         'active_tab': 'crm',
         'active_sub': 'leads'
@@ -467,7 +492,15 @@ def lead_edit(request, lead_id):
         lead.service_interested = request.POST.get('service_interested', lead.service_interested)
         lead.estimated_value = Decimal(request.POST.get('estimated_value', '0.00') or '0.00')
         lead.priority = request.POST.get('priority', lead.priority)
-        lead.status = request.POST.get('status', lead.status)
+        enabling_profit = (request.POST.get('sync_to_profit') == 'on' and not lead.sync_to_profit
+                           and profit_sync.gym_crm_enabled(company))
+        if enabling_profit:
+            lead.sync_to_profit = True
+        new_status = request.POST.get('status', lead.status)
+        if new_status in dict(Lead.STATUS_CHOICES) and profit_sync.manual_status_allowed(lead, new_status):
+            lead.status = new_status
+        elif new_status != lead.status:
+            messages.warning(request, "Trial and ProFit conversion are set with the Start Trial / Convert actions, so the stage was not changed.")
         lead.notes = request.POST.get('notes', lead.notes)
 
         # Handle next follow-up date
@@ -493,6 +526,12 @@ def lead_edit(request, lead_id):
                 lead.assigned_to = None
 
         lead.save()
+
+        if enabling_profit:
+            profit_sync.enable_sync(lead)
+        if lead.sync_to_profit:
+            profit_sync.mark_changed(lead)
+            _push_to_profit(request, lead)
 
         AuditEvent.log(
             company=company,
@@ -521,7 +560,8 @@ def lead_edit(request, lead_id):
         'is_admin': admin_mode,
         'can_delete': can_delete,
         'assignable_users': assignable_users,
-        'status_choices': Lead.STATUS_CHOICES,
+        'status_choices': profit_sync.manual_status_choices(lead),
+        'profit_sync_configured': profit_sync.is_configured(),
         'priority_choices': Lead.PRIORITY_CHOICES,
         'active_tab': 'crm',
         'active_sub': 'leads'
@@ -622,6 +662,8 @@ def lead_detail(request, lead_id):
                 next_followup_date=next_fup,
                 new_status=status
             )
+            if not profit_sync.manual_status_allowed(lead, status) and status != lead.status:
+                messages.warning(request, "Stage not changed: use Start Trial / Convert for trials and ProFit conversions.")
             messages.success(request, f"Follow-up activity recorded for {lead.company_name}.")
             return redirect(f"{reverse('crm:followup_dashboard')}?tab=today")
 
@@ -664,7 +706,8 @@ def lead_detail(request, lead_id):
         'assignable_users': assignable_users,
         'audit_events': audit_events_page,
         'tomorrow_date': tomorrow_date,
-        'status_choices': Lead.STATUS_CHOICES,
+        'status_choices': profit_sync.manual_status_choices(lead),
+        'converted_customer': lead.converted_customer.first(),
         'method_choices': LeadFollowup.METHOD_CHOICES,
         'active_tab': 'crm',
         'active_sub': 'leads'
@@ -718,6 +761,8 @@ def lead_quick_followup(request, lead_id):
                 next_followup_date=next_fup,
                 new_status=status
             )
+            if not profit_sync.manual_status_allowed(lead, status) and status != lead.status:
+                messages.warning(request, "Stage not changed: use Start Trial / Convert for trials and ProFit conversions.")
             messages.success(request, f"Follow-up logged for {lead.company_name} ({lead.lead_number}).")
         else:
             messages.error(request, "Discussion notes summary cannot be empty.")
@@ -1143,6 +1188,9 @@ def lead_convert(request, lead_id):
     """
     company = request.company
     lead = get_object_or_404(Lead, id=lead_id, company=company)
+    if lead.sync_to_profit and profit_sync.gym_crm_enabled(company):
+        # Converting a ProFit lead creates the gym, so it goes through the ProFit conversion form.
+        return redirect('crm:lead_profit_convert', lead_id=lead.id)
     
     try:
         customer = convert_lead_to_customer(lead, request.user)
@@ -1670,3 +1718,137 @@ def call_history_export(request):
     )
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     return response
+
+
+@login_required
+@require_permission('crm', 'edit')
+def lead_profit_enable(request, lead_id):
+    """Add an open lead to the Gym CRM (sync it to ProFit) from the lead page."""
+    lead = get_object_or_404(Lead, id=lead_id, company=request.company)
+    if request.method == 'POST' and profit_sync.gym_crm_enabled(request.company):
+        if lead.status == 'WON':
+            messages.warning(request, "This customer is already converted. Use Create Gym in ProFit instead.")
+        elif not lead.sync_to_profit:
+            profit_sync.enable_sync(lead)
+            profit_sync.mark_changed(lead)
+            _push_to_profit(request, lead)
+            messages.success(request, f"{lead.company_name} added to the Gym CRM.")
+    return redirect('crm:lead_detail', lead_id=lead.id)
+
+
+def _profit_action_view(request, lead_id, action):
+    company = request.company
+    lead = get_object_or_404(Lead, id=lead_id, company=company)
+    if not profit_sync.gym_crm_enabled(company):
+        messages.error(request, "Gym CRM is not enabled for this company. Turn it on in Company Settings.")
+        return redirect('crm:lead_detail', lead_id=lead.id)
+    if lead.profit_gym_id and (action == 'start-trial' or lead.status == 'WON'):
+        messages.warning(request, f"This lead already has ProFit gym #{lead.profit_gym_id}.")
+        return redirect('crm:lead_detail', lead_id=lead.id)
+    if action == 'start-trial' and lead.status in ('WON', 'LOST'):
+        messages.warning(request, "A trial can't be started for a closed lead. Use Create Gym for an existing customer.")
+        return redirect('crm:lead_detail', lead_id=lead.id)
+    # A WON lead without a gym is an existing customer: Convert creates their gym in ProFit.
+    existing_customer = lead.status == 'WON'
+    was_synced = lead.sync_to_profit
+
+    needs_account = action == 'start-trial' or not lead.profit_gym_id
+    form = {
+        'email': lead.email, 'phone': lead.phone, 'address': lead.address,
+        'trial_days': 15, 'months': 12,
+    }
+    errors = []
+    if request.method == 'POST':
+        form.update({k: request.POST.get(k, '').strip() for k in
+                     ('email', 'phone', 'address', 'trial_days', 'months')})
+        password = request.POST.get('password', '')
+        if needs_account:
+            if not form['email']:
+                errors.append("Gym login email is required.")
+            if len(password) < 6:
+                errors.append("Password must be at least 6 characters.")
+            if password != request.POST.get('confirm_password', ''):
+                errors.append("Passwords do not match.")
+        if not errors:
+            extra = {'staff_name': request.user.get_full_name() or request.user.username}
+            if needs_account:
+                extra.update({'email': form['email'], 'phone': form['phone'],
+                              'address': form['address'], 'password': password})
+            if action == 'start-trial':
+                extra['trial_days'] = form['trial_days'] or 15
+            else:
+                extra['months'] = form['months'] or 12
+            try:
+                lead = profit_sync.remote_action(lead, action, extra)
+            except profit_sync.SyncError as exc:
+                errors.append(str(exc))
+                if not was_synced:
+                    # Nothing was created in ProFit: don't leave a half-linked lead behind.
+                    Lead.objects.filter(pk=lead.pk).update(sync_to_profit=False, profit_needs_sync=False)
+                    lead.refresh_from_db()
+            else:
+                AuditEvent.log(
+                    company=company, actor=request.user,
+                    action='CONVERT' if action == 'convert' else 'UPDATE',
+                    module='crm', model_name='Lead', object_id=str(lead.id), object_repr=str(lead),
+                    changes={'profit_action': action, 'profit_gym_id': lead.profit_gym_id, 'status': lead.status},
+                )
+                if action == 'start-trial':
+                    messages.success(request, f"Trial started in ProFit. Gym ID {lead.profit_gym_id} was created.")
+                else:
+                    messages.success(request, f"Converted. ProFit gym ID {lead.profit_gym_id} is active.")
+                return redirect('crm:lead_detail', lead_id=lead.id)
+
+    return render(request, 'crm/lead_profit_action.html', {
+        'lead': lead,
+        'action': action,
+        'existing_customer': existing_customer,
+        'needs_account': needs_account,
+        'form': form,
+        'errors': errors,
+        'configured': profit_sync.is_configured(),
+        'active_tab': 'crm',
+        'active_sub': 'leads',
+    })
+
+
+@login_required
+@require_permission('crm', 'edit')
+def lead_profit_trial(request, lead_id):
+    """Start a ProFit gym trial for this lead. The lead stays open in the TRIAL stage."""
+    return _profit_action_view(request, lead_id, 'start-trial')
+
+
+@login_required
+@require_permission('crm', 'edit')
+def lead_profit_convert(request, lead_id):
+    """Convert this lead in ProFit (creates or activates the gym) and register the customer here."""
+    return _profit_action_view(request, lead_id, 'convert')
+
+
+def _require_crm_admin(request):
+    if not is_crm_admin(request.user, getattr(request, 'membership', None)):
+        messages.error(request, "Only CRM administrators can change ProFit sync settings.")
+        return redirect('crm:lead_list')
+    return None
+
+
+@login_required
+def profit_sync_settings(request):
+    """The ProFit integration lives in Company Settings."""
+    return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
+
+
+@login_required
+@require_permission('crm', 'edit')
+def profit_sync_now(request):
+    if request.method == 'POST':
+        if not profit_sync.is_configured():
+            messages.error(request, "ProFit sync is not set up yet. Enter the ProFit address and token.")
+            return redirect('crm:profit_sync_settings')
+        pushed, failed = profit_sync.push_pending(everything=request.POST.get('scope') == 'all')
+        if failed:
+            messages.warning(request, f"{pushed} lead(s) synced, {failed} could not reach ProFit.")
+        else:
+            messages.success(request, f"{pushed} lead(s) synced with ProFit.")
+    return redirect(request.POST.get('next') or 'crm:profit_sync_settings')

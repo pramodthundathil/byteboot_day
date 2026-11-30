@@ -76,7 +76,9 @@
                 {% endif %}
             </div>
             <div class="flex gap-2">
-                {% if lead.status != 'WON' %}
+                {% if lead.status != 'WON' and lead.sync_to_profit and gym_crm_enabled %}
+                <a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary text-xs shadow-sm">🏆 Convert to Gym</a>
+                {% elif lead.status != 'WON' %}
                 <form action="{% url 'crm:lead_convert' lead.id %}" method="POST">
                     {% csrf_token %}
                     <button type="submit" class="btn-primary text-xs shadow-sm">🏆 Convert</button>

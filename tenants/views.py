@@ -1,3 +1,4 @@
+from django.urls import reverse
 from django.db import models
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, logout, authenticate
@@ -59,6 +60,51 @@ def company_settings(request):
         messages.error(request, "No active company context.")
         return redirect('dashboard:index')
 
+    from crm import profit_sync
+    from crm.models import Lead, ProfitSyncConfig
+    membership = getattr(request, 'membership', None)
+    can_manage_integrations = request.user.is_superuser or (
+        membership is not None and membership.role in ('COMPANY_ADMIN', 'PLATFORM_ADMIN')
+    )
+
+    if request.method == 'POST' and request.POST.get('section') == 'gym_crm_toggle':
+        if not can_manage_integrations:
+            messages.error(request, "Only company admins can change the Gym CRM setting.")
+            return redirect('tenants:company_settings')
+        enabled = request.POST.get('gym_crm_enabled') == 'on'
+        profit_sync.set_gym_crm_enabled(company, enabled)
+        messages.success(request, f"Gym CRM {'enabled' if enabled else 'disabled'} for {company.name}.")
+        return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
+
+    if request.method == 'POST' and request.POST.get('section') == 'profit_sync':
+        if not can_manage_integrations:
+            messages.error(request, "Only company admins can change the ProFit integration.")
+            return redirect('tenants:company_settings')
+        if not profit_sync.gym_crm_enabled(company):
+            messages.error(request, "Enable Gym CRM for this company first.")
+            return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
+        config = ProfitSyncConfig.load()
+        if request.POST.get('generate_token'):
+            import secrets
+            config.token = secrets.token_urlsafe(32)
+        else:
+            config.token = request.POST.get('token', '').strip()
+        config.profit_url = request.POST.get('profit_url', '').strip().rstrip('/')
+        config.enabled = request.POST.get('enabled') == 'on'
+        config.target_company = company  # gym leads created in ProFit land in this company
+        if config.profit_url and not config.profit_url.startswith(('http://', 'https://')):
+            messages.error(request, "The ProFit address must start with http:// or https://.")
+            return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
+        config.save()
+        if request.POST.get('generate_token'):
+            messages.success(request, "New token generated. Paste the same token in ProFit super admin › Gym CRM › Sync settings.")
+        elif request.POST.get('test'):
+            ok, message = profit_sync.test_connection()
+            (messages.success if ok else messages.error)(request, message)
+        else:
+            messages.success(request, "ProFit integration saved.")
+        return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
+
     if request.method == 'POST':
         company.name = request.POST.get('name', company.name)
         company.tagline = request.POST.get('tagline', company.tagline)
@@ -73,9 +119,19 @@ def company_settings(request):
         messages.success(request, "Company settings updated successfully.")
         return redirect('tenants:company_settings')
 
+    config = ProfitSyncConfig.load()
+    synced = Lead.objects.filter(sync_to_profit=True)
     return render(request, 'tenants/company_settings.html', {
         'company': company,
-        'active_tab': 'settings'
+        'active_tab': 'settings',
+        'can_manage_integrations': can_manage_integrations,
+        'company_gym_crm_enabled': profit_sync.gym_crm_enabled(company),
+        'profit_config': config,
+        'profit_configured': profit_sync.is_configured(),
+        'profit_from_env': not config.pk and profit_sync.is_configured(),
+        'profit_other_company': config.target_company if config.target_company_id and config.target_company_id != company.id else None,
+        'profit_pending': (synced.filter(profit_needs_sync=True) | synced.filter(followups__profit_needs_sync=True)).distinct().count(),
+        'profit_total': synced.count(),
     })
 
 

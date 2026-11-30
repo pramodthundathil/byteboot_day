@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 from django.contrib.auth.models import User
 from tenants.models import Company
@@ -10,6 +12,7 @@ class Lead(models.Model):
         ('QUALIFIED', 'Qualified'),
         ('PROPOSAL_SENT', 'Proposal Sent'),
         ('NEGOTIATION', 'Negotiation'),
+        ('TRIAL', 'On Trial'),
         ('WON', 'Won'),
         ('LOST', 'Lost'),
     )
@@ -47,6 +50,15 @@ class Lead(models.Model):
     last_followup_date = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # ProFit Gym sync: tagged leads mirror the super admin Gym CRM (see crm/profit_sync.py).
+    sync_to_profit = models.BooleanField(default=False, help_text="Mirror this lead to the ProFit Gym CRM")
+    profit_sync_uid = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+    profit_gym_id = models.IntegerField(null=True, blank=True, help_text="Gym created in ProFit by trial or conversion")
+    profit_trial_ends_at = models.DateTimeField(null=True, blank=True)
+    profit_changed_at = models.DateTimeField(null=True, blank=True)
+    profit_needs_sync = models.BooleanField(default=False)
+    profit_last_synced_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         unique_together = ('company', 'lead_number')
@@ -110,6 +122,7 @@ class LeadFollowup(models.Model):
         ('MEETING', 'In-Person Meeting'),
         ('WHATSAPP', 'WhatsApp Message'),
         ('VIDEO', 'Video Call'),
+        ('SYSTEM', 'System Update'),
     )
 
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='followups')
@@ -120,6 +133,9 @@ class LeadFollowup(models.Model):
     outcome = models.CharField(max_length=255, blank=True)
     next_action = models.CharField(max_length=255, blank=True)
     next_followup_date = models.DateTimeField(null=True, blank=True)
+    profit_sync_uid = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+    profit_needs_sync = models.BooleanField(default=False)
+    external_staff_name = models.CharField(max_length=255, blank=True, help_text="Staff name when logged in ProFit")
 
     class Meta:
         ordering = ['-interaction_time']
@@ -170,3 +186,17 @@ class CustomerContact(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.customer.name})"
+
+
+class ProfitSyncConfig(models.Model):
+    """Single row holding the ProFit Gym CRM connection, editable under CRM > ProFit sync settings."""
+    enabled = models.BooleanField(default=True)
+    profit_url = models.CharField(max_length=255, blank=True, help_text="ProFit address, e.g. https://api.profit.example")
+    token = models.CharField(max_length=128, blank=True, help_text="Shared secret; must match ProFit")
+    target_company = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='+', help_text="Company that receives leads created in ProFit")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def load(cls):
+        return cls.objects.order_by('pk').first() or cls(pk=1)

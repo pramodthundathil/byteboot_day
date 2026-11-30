@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <a href="{% url 'crm:lead_list' %}" class="hover:text-[#1E5BFF]">CRM</a> / <a href="{% url 'crm:lead_detail' lead.id %}" class="hover:text-[#1E5BFF] font-mono font-bold">{{ lead.lead_number }}</a> / <span class="text-[#1E5BFF]">{% if action == 'start-trial' %}Start Trial{% else %}Convert to Gym{% endif %}</span>
+            </div>
+            <h1 class="text-xl font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <i data-lucide="{% if action == 'start-trial' %}hourglass{% else %}award{% endif %}" class="w-6 h-6 text-[#00a0da]"></i>
+                {% if action == 'start-trial' %}Start ProFit trial{% elif existing_customer %}Create ProFit gym{% else %}Convert to ProFit gym{% endif %}: {{ lead.company_name }}
+            </h1>
+        </div>
+        <a href="{% url 'crm:lead_detail' lead.id %}" class="btn-secondary text-xs">Back to Lead</a>
+    </div>
+
+    {% if not configured %}
+    <div class="card p-4 mb-4 bg-red-950/30 border border-red-500/30 text-xs text-red-300">
+        ProFit sync is not configured. Set <code>PROFIT_CRM_URL</code> and <code>CRM_SYNC_TOKEN</code> on this server first.
+    </div>
+    {% endif %}
+
+    {% for e in errors %}
+    <div class="card p-3 mb-3 bg-red-950/30 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+        <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0"></i><span>{{ e }}</span>
+    </div>
+    {% endfor %}
+
+    <form method="POST" class="card p-6">
+        {% csrf_token %}
+        <div class="card p-3 mb-5 bg-sky-950/30 border border-sky-500/30 text-xs text-sky-200">
+            {% if action == 'start-trial' %}
+            This creates the gym and its admin login in ProFit on a free trial. The lead stays open as <strong>On Trial</strong> in both CRMs; use <strong>Convert to Gym</strong> when they pay.
+            {% elif existing_customer %}
+            This is an existing customer. A gym and its admin login will be created in ProFit with an active paid plan, and the lead is linked to the Gym CRM. The customer record here is kept as is.
+            {% elif not needs_account %}
+            ProFit gym #{{ lead.profit_gym_id }} will be activated: the trial ends now and the paid plan starts today. The lead becomes <strong>Won</strong> in both CRMs and a customer is registered here.
+            {% else %}
+            This creates the gym and its admin login in ProFit with an active paid plan. The lead becomes <strong>Won</strong> in both CRMs and a customer is registered here.
+            {% endif %}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            {% if needs_account %}
+            <div class="form-group">
+                <label class="form-label text-xs">Gym login email <span class="text-red-400">*</span></label>
+                <input type="email" name="email" value="{{ form.email }}" class="form-control text-xs" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label text-xs">Gym phone <span class="text-red-400">*</span></label>
+                <input type="text" name="phone" value="{{ form.phone }}" class="form-control text-xs" required placeholder="+919876543210">
+            </div>
+            <div class="form-group md:col-span-2">
+                <label class="form-label text-xs">Address</label>
+                <textarea name="address" rows="2" class="form-control text-xs">{{ form.address }}</textarea>
+            </div>
+            <div class="form-group">
+                <label class="form-label text-xs">Password <span class="text-red-400">*</span></label>
+                <input type="password" name="password" minlength="6" class="form-control text-xs" required autocomplete="new-password">
+            </div>
+            <div class="form-group">
+                <label class="form-label text-xs">Confirm password <span class="text-red-400">*</span></label>
+                <input type="password" name="confirm_password" minlength="6" class="form-control text-xs" required autocomplete="new-password">
+            </div>
+            {% endif %}
+            {% if action == 'start-trial' %}
+            <div class="form-group">
+                <label class="form-label text-xs">Trial length (days)</label>
+                <input type="number" name="trial_days" min="1" max="90" value="{{ form.trial_days }}" class="form-control text-xs">
+            </div>
+            {% else %}
+            <div class="form-group">
+                <label class="form-label text-xs">Plan length (months)</label>
+                <input type="number" name="months" min="1" max="60" value="{{ form.months }}" class="form-control text-xs">
+            </div>
+            {% endif %}
+        </div>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-4">The password is sent to ProFit once to create the login and is not stored in ByteBoot Day.</p>
+        <div class="flex justify-end gap-2">
+            <a href="{% url 'crm:lead_detail' lead.id %}" class="btn-secondary text-xs">Cancel</a>
+            <button type="submit" class="btn-primary text-xs" {% if not configured %}disabled{% endif %}>
+                {% if action == 'start-trial' %}Create gym and start trial{% elif existing_customer %}Create gym in ProFit{% else %}Convert and activate gym{% endif %}
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

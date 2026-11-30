@@ -55,6 +55,10 @@
                 <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
                 Follow-up Hub
             </a>
+            <a href="{% url 'crm:profit_sync_settings' %}" class="btn-secondary flex items-center gap-1.5 text-xs" title="Sync gym leads with the ProFit super admin CRM">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                ProFit Sync
+            </a>
             <a href="{% url 'crm:lead_bulk_upload' %}" class="btn-secondary flex items-center gap-1.5 text-xs">
                 <i data-lucide="upload-cloud" class="w-4 h-4"></i>
                 Bulk Import

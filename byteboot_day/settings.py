@@ -73,6 +73,7 @@ TEMPLATES = [
                 
                 # Tenant Context Processor
                 "tenants.context_processors.tenant_context",
+                "crm.context_processors.gym_crm",
             ],
         },
     },

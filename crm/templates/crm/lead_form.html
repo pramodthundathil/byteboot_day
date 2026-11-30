@@ -53,6 +53,28 @@
                 <input type="text" name="service_interested" class="form-control text-xs" value="Software Development ERP" placeholder="e.g. Custom ERP, Mobile App, Cloud">
             </div>
 
+            {% if gym_crm_enabled %}
+            <!-- Gym CRM (ProFit) - only for companies with Gym CRM enabled -->
+            <div class="form-group md:col-span-2" x-data="{ gym: false }">
+                <div class="p-4 rounded-xl border border-sky-500/30 bg-sky-950/20">
+                    <div class="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-2">
+                        <i data-lucide="dumbbell" class="w-4 h-4 text-[#00a0da]"></i> Gym CRM
+                    </div>
+                    <label class="flex items-start gap-2 text-xs cursor-pointer">
+                        <input type="checkbox" name="sync_to_profit" class="mt-0.5" x-model="gym"
+                               @change="if (gym) { const f = $root.closest('form').querySelector('[name=service_interested]'); if (f && (!f.value || f.value === 'Software Development ERP')) f.value = 'ProFit Gym'; }">
+                        <span><strong class="text-slate-900 dark:text-slate-100">This is a gym lead: sync to ProFit Gym CRM</strong><br>
+                        <span class="text-slate-500 dark:text-slate-400">Follow-ups sync both ways with the ProFit super admin. Start Trial / Convert to Gym create the gym in ProFit.{% if not profit_sync_configured %} <em>ProFit isn't connected yet (Company Settings); the lead will sync once it is.</em>{% endif %}</span></span>
+                    </label>
+                    <div class="mt-3 pl-6 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs" x-show="gym" x-cloak>
+                        <label class="flex items-center gap-2 p-2 rounded-lg border border-white/10 cursor-pointer"><input type="radio" name="after_save" value="" checked> Just save the lead</label>
+                        <label class="flex items-center gap-2 p-2 rounded-lg border border-white/10 cursor-pointer"><input type="radio" name="after_save" value="trial"> Save, then start trial</label>
+                        <label class="flex items-center gap-2 p-2 rounded-lg border border-white/10 cursor-pointer"><input type="radio" name="after_save" value="convert"> Save, then convert to gym</label>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
             <!-- Estimated Value -->
             <div class="form-group">
                 <label class="form-label text-xs">Estimated Deal Value (₹)</label>

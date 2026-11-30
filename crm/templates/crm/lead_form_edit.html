@@ -67,6 +67,17 @@
                 <input type="text" name="service_interested" value="{{ lead.service_interested }}" class="form-control text-xs">
             </div>
 
+            {% if gym_crm_enabled %}
+            <!-- ProFit Gym sync -->
+            <div class="form-group md:col-span-2">
+                <label class="flex items-start gap-2 p-3 rounded-lg border border-white/10 bg-[#090d12]/40 text-xs cursor-pointer">
+                    <input type="checkbox" name="sync_to_profit" class="mt-0.5" {% if lead.sync_to_profit %}checked disabled{% endif %}>
+                    <span><strong class="text-slate-900 dark:text-slate-100">Sync to ProFit Gym CRM</strong><br>
+                    <span class="text-slate-500 dark:text-slate-400">For gym prospects. Follow-ups sync both ways with the ProFit super admin, and Start Trial / Convert create the gym in ProFit.{% if not profit_sync_configured %} <em>Sync is not configured yet; the lead will sync once it is.</em>{% endif %}{% if lead.sync_to_profit %} <em>This lead is synced.</em>{% endif %}</span></span>
+                </label>
+            </div>
+            {% endif %}
+
             <!-- Estimated Value -->
             <div class="form-group">
                 <label class="form-label text-xs">Estimated Deal Value (₹)</label>

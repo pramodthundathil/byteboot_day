@@ -64,5 +64,80 @@
             <button type="submit" class="btn-primary">Save Company Settings</button>
         </div>
     </form>
+    {% if can_manage_integrations %}
+    <div id="profit-sync" class="card mt-6">
+        <div class="flex justify-between items-start gap-4 mb-4">
+            <div>
+                <h2 class="text-base font-bold text-gray-100 flex items-center gap-2"><i data-lucide="dumbbell" class="w-4 h-4 text-[#00a0da]"></i> Gym CRM (ProFit)</h2>
+                <p class="text-xs text-gray-400">Sync gym leads, follow-ups, trials and conversions with the ProFit super admin CRM.</p>
+            </div>
+            {% if company_gym_crm_enabled %}<span class="status-pill text-xs {% if profit_configured %}status-success{% else %}status-warning{% endif %}"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>{% if profit_configured %}Connected{% else %}Not connected{% endif %}</span>{% endif %}
+        </div>
+
+        <form method="POST" class="flex items-center justify-between gap-3 p-3 mb-4 rounded-xl bg-slate-900 border border-white/10">
+            {% csrf_token %}
+            <input type="hidden" name="section" value="gym_crm_toggle">
+            <label class="flex items-start gap-2 text-xs cursor-pointer">
+                <input type="checkbox" name="gym_crm_enabled" class="mt-0.5" {% if company_gym_crm_enabled %}checked{% endif %} onchange="this.form.submit()">
+                <span><strong class="text-gray-100">Enable Gym CRM for {{ company.name }}</strong><br>
+                <span class="text-slate-400">Shows gym options on leads: sync to ProFit, Start Trial, Convert to Gym, and creating a gym for an existing customer. Leave off for companies that don't sell ProFit.</span></span>
+            </label>
+            <noscript><button type="submit" class="btn-secondary text-xs">Save</button></noscript>
+        </form>
+
+        {% if company_gym_crm_enabled %}
+        {% if profit_from_env %}
+        <div class="p-3 mb-4 rounded-lg bg-sky-950/30 border border-sky-500/30 text-xs text-sky-200">Currently using the server environment variables. Saving here overrides them.</div>
+        {% endif %}
+        {% if profit_other_company %}
+        <div class="p-3 mb-4 rounded-lg bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200">Gym leads from ProFit currently go to <strong>{{ profit_other_company.name }}</strong>. Saving here moves new ones to {{ company.name }}.</div>
+        {% endif %}
+
+        <form method="POST">
+            {% csrf_token %}
+            <input type="hidden" name="section" value="profit_sync">
+            <div class="grid grid-cols-2 gap-4">
+                <div class="form-group col-span-2">
+                    <label class="form-label">ProFit address</label>
+                    <input type="text" name="profit_url" class="form-control font-mono text-xs" value="{{ profit_config.profit_url }}" placeholder="https://api.profit.example">
+                    <span class="text-[11px] text-slate-400 mt-0.5 block">The ProFit backend address, without /auth/...</span>
+                </div>
+                <div class="form-group col-span-2">
+                    <label class="form-label">Sync token</label>
+                    <div class="flex gap-2">
+                        <input type="text" name="token" class="form-control font-mono text-xs flex-1" value="{{ profit_config.token }}" autocomplete="off" spellcheck="false" placeholder="Paste the token from ProFit, or generate one">
+                        <button type="submit" name="generate_token" value="1" class="btn-secondary text-xs whitespace-nowrap">Generate token</button>
+                    </div>
+                    <span class="text-[11px] text-slate-400 mt-0.5 block">Must be exactly the same as in ProFit super admin › Gym CRM › Sync settings.</span>
+                </div>
+                <label class="col-span-2 flex items-center gap-2 text-xs cursor-pointer">
+                    <input type="checkbox" name="enabled" {% if profit_config.enabled %}checked{% endif %}>
+                    <span class="font-semibold text-gray-100">Sync turned on</span>
+                    <span class="text-slate-400">· gym leads created in ProFit go to {{ company.name }}</span>
+                </label>
+            </div>
+            <div class="mt-4 flex justify-end gap-2">
+                <button type="submit" name="test" value="1" class="btn-secondary text-xs">Save and test connection</button>
+                <button type="submit" class="btn-primary text-xs">Save Integration</button>
+            </div>
+        </form>
+
+        <div class="mt-5 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <span class="text-xs text-slate-400">{{ profit_pending }} of {{ profit_total }} synced lead{{ profit_total|pluralize }} waiting to reach ProFit. To sync a lead, edit it and tick "Sync to ProFit Gym CRM".</span>
+            <div class="flex gap-2">
+                <form method="POST" action="{% url 'crm:profit_sync_now' %}">{% csrf_token %}
+                    <input type="hidden" name="next" value="{% url 'tenants:company_settings' %}#profit-sync">
+                    <button type="submit" class="btn-primary text-xs" {% if not profit_configured %}disabled{% endif %}>Sync pending now</button>
+                </form>
+                <form method="POST" action="{% url 'crm:profit_sync_now' %}">{% csrf_token %}
+                    <input type="hidden" name="next" value="{% url 'tenants:company_settings' %}#profit-sync">
+                    <input type="hidden" name="scope" value="all">
+                    <button type="submit" class="btn-secondary text-xs" {% if not profit_configured %}disabled{% endif %}>Resend all</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
 </div>
 {% endblock %}

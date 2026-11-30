@@ -87,6 +87,10 @@ def record_lead_followup(lead, staff, method, summary, outcome='', next_action='
     """
     Records a follow-up activity for a lead and syncs lead dates and status.
     """
+    from crm import profit_sync
+    if not profit_sync.manual_status_allowed(lead, new_status):
+        new_status = None  # TRIAL/WON for ProFit leads only come from Start Trial / Convert
+
     now = timezone.now()
     followup = LeadFollowup.objects.create(
         lead=lead,
@@ -121,6 +125,11 @@ def record_lead_followup(lead, staff, method, summary, outcome='', next_action='
         lead.next_followup_date = next_followup_date
 
     lead.save()
+
+    if lead.sync_to_profit:
+        profit_sync.queue_followup(followup)
+        profit_sync.mark_changed(lead)
+        transaction.on_commit(lambda: profit_sync.push_lead(lead))
 
     AuditEvent.log(
         company=lead.company,
@@ -192,8 +201,16 @@ def bulk_update_lead_status(company, lead_ids, new_status, actor):
     if new_status not in valid_statuses:
         return 0
 
+    if new_status == 'TRIAL':
+        return 0  # a trial creates a gym in ProFit; use Start Trial on the lead
+
     stage = valid_statuses[new_status]
     leads = Lead.objects.filter(company=company, id__in=lead_ids)
+    # ProFit leads reach WON only through Convert, and a converted ProFit lead is locked.
+    leads = leads.exclude(sync_to_profit=True, status='WON')
+    if new_status == 'WON':
+        leads = leads.exclude(sync_to_profit=True)
+    profit_ids = list(leads.filter(sync_to_profit=True).values_list('id', flat=True))
     if new_status == 'LOST':
         count = leads.update(status=new_status, pipeline_stage=stage, next_followup_date=None, conversion_probability=0)
     else:
@@ -209,6 +226,12 @@ def bulk_update_lead_status(company, lead_ids, new_status, actor):
         object_repr=f"Bulk update {count} leads status to {new_status}",
         changes={'lead_ids': list(lead_ids), 'status': new_status}
     )
+
+    if profit_ids:
+        from crm import profit_sync
+        for lead in Lead.objects.filter(id__in=profit_ids):
+            profit_sync.mark_changed(lead)
+            profit_sync.push_lead(lead)
     return count
 
 
@@ -233,6 +256,11 @@ def bulk_update_lead_priority(company, lead_ids, new_priority, actor):
         object_repr=f"Bulk update {count} leads priority to {new_priority}",
         changes={'lead_ids': list(lead_ids), 'priority': new_priority}
     )
+
+    from crm import profit_sync
+    for lead in Lead.objects.filter(company=company, id__in=lead_ids, sync_to_profit=True):
+        profit_sync.mark_changed(lead)
+        profit_sync.push_lead(lead)
     return count
 
 

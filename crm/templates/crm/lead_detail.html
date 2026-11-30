@@ -21,7 +21,24 @@
     </div>
 
     <div class="flex items-center gap-2">
-        {% if lead.status != 'WON' %}
+        {% if gym_crm_enabled and lead.sync_to_profit %}
+        <span class="px-2.5 py-1.5 rounded-lg bg-sky-950/60 text-sky-300 border border-sky-800 text-[11px] font-bold flex items-center gap-1.5" title="Synced with the ProFit Gym CRM">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            ProFit{% if lead.profit_gym_id %} · Gym #{{ lead.profit_gym_id }}{% endif %}{% if lead.status == 'TRIAL' and lead.profit_trial_ends_at %} · trial ends {{ lead.profit_trial_ends_at|date:"d M" }}{% endif %}{% if lead.profit_needs_sync %} · pending{% endif %}
+        </span>
+        {% if not lead.profit_gym_id and lead.status != 'WON' and lead.status != 'LOST' %}
+        <a href="{% url 'crm:lead_profit_trial' lead.id %}" class="btn-secondary flex items-center gap-1.5 text-xs">
+            <i data-lucide="hourglass" class="w-4 h-4"></i>
+            Start Trial
+        </a>
+        {% endif %}
+        {% endif %}
+        {% if lead.status != 'WON' and lead.sync_to_profit and gym_crm_enabled %}
+        <a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary flex items-center gap-1.5 text-xs">
+            <i data-lucide="award" class="w-4 h-4"></i>
+            Convert to Gym
+        </a>
+        {% elif lead.status != 'WON' %}
         <form action="{% url 'crm:lead_convert' lead.id %}" method="POST" onsubmit="return confirm('Convert this lead into a registered customer?')">
             {% csrf_token %}
             <button type="submit" class="btn-primary flex items-center gap-1.5 text-xs">
@@ -316,7 +333,7 @@
                                 {% else %}📹 Video Call{% endif %}
                             </span>
                             <span class="text-xs text-slate-500 dark:text-slate-400">by</span>
-                            <span class="text-xs font-bold text-slate-900 dark:text-slate-200">{{ f.staff.get_full_name|default:f.staff.username }}</span>
+                            <span class="text-xs font-bold text-slate-900 dark:text-slate-200">{% if f.external_staff_name %}{{ f.external_staff_name }} <span class="text-[10px] text-sky-400 font-semibold">via ProFit</span>{% else %}{{ f.staff.get_full_name|default:f.staff.username }}{% endif %}</span>
                         </div>
                         <span class="text-[11px] text-slate-500 dark:text-slate-400 font-mono font-medium">{{ f.interaction_time|date:"d M Y, H:i" }}</span>
                     </div>
@@ -447,4 +464,46 @@
         {% endif %}
     </div>
 </div>
+{% if gym_crm_enabled %}
+<!-- ProFit Gym panel -->
+<div id="profit-gym" class="card p-6 mt-6">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <i data-lucide="dumbbell" class="w-4 h-4 text-[#00a0da]"></i>
+                ProFit Gym
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {% if lead.profit_gym_id %}
+                    {% if lead.status == 'TRIAL' %}Gym #{{ lead.profit_gym_id }} is on trial{% if lead.profit_trial_ends_at %} until {{ lead.profit_trial_ends_at|date:"d M Y" }}{% endif %}. Convert it when they pay.
+                    {% else %}Gym #{{ lead.profit_gym_id }} is active in ProFit.{% endif %}
+                {% elif lead.status == 'WON' %}
+                    {% if converted_customer %}Existing customer <strong>{{ converted_customer.customer_code }} · {{ converted_customer.name }}</strong> has no ProFit gym yet.{% else %}This lead is won but has no ProFit gym yet.{% endif %}
+                    Create one to give them a ProFit gym account with an active plan.
+                {% elif lead.sync_to_profit %}
+                    Synced with the ProFit Gym CRM{% if lead.profit_needs_sync %} (changes pending){% endif %}. Start a free trial or convert straight to a paid gym.
+                {% elif lead.status == 'LOST' %}
+                    This lead is lost. Reopen it to work it in the Gym CRM.
+                {% else %}
+                    Not in the Gym CRM yet. Add it to sync follow-ups with ProFit and unlock Start Trial / Convert to Gym.
+                {% endif %}
+            </p>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+            {% if lead.profit_gym_id %}
+                {% if lead.status == 'TRIAL' %}<a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary text-xs">Convert to Gym</a>{% endif %}
+            {% elif lead.status == 'WON' %}
+                <a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary text-xs flex items-center gap-1.5"><i data-lucide="plus-circle" class="w-4 h-4"></i> Create Gym in ProFit</a>
+            {% elif lead.sync_to_profit and lead.status != 'LOST' %}
+                <a href="{% url 'crm:lead_profit_trial' lead.id %}" class="btn-secondary text-xs">Start Trial</a>
+                <a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary text-xs">Convert to Gym</a>
+            {% elif not lead.sync_to_profit and lead.status != 'LOST' %}
+                <form method="POST" action="{% url 'crm:lead_profit_enable' lead.id %}">{% csrf_token %}
+                    <button type="submit" class="btn-primary text-xs flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Add to Gym CRM</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}
 {% endblock %}
