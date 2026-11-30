@@ -17,6 +17,7 @@ urlpatterns = [
     path('leads/<int:lead_id>/convert/', views.lead_convert, name='lead_convert'),
     path('profit-sync/', views.profit_sync_settings, name='profit_sync_settings'),
     path('profit-sync/sync-now/', views.profit_sync_now, name='profit_sync_now'),
+    path('leads/<int:lead_id>/profit/disable/', views.lead_profit_disable, name='lead_profit_disable'),
     path('leads/<int:lead_id>/profit/enable/', views.lead_profit_enable, name='lead_profit_enable'),
     path('leads/<int:lead_id>/profit/start-trial/', views.lead_profit_trial, name='lead_profit_trial'),
     path('leads/<int:lead_id>/profit/convert/', views.lead_profit_convert, name='lead_profit_convert'),

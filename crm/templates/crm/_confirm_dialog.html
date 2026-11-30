@@ -1,0 +1,84 @@
+{# Styled confirmation for forms. Usage: <form data-confirm-title="..." data-confirm-message="..." data-confirm-ok="..." data-confirm-tone="danger|primary"> #}
+<div id="confirmDialog" class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm" aria-hidden="true">
+    <div role="alertdialog" aria-modal="true" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogMessage"
+         class="card w-full max-w-md p-6 bg-white dark:bg-[#0f1722] border border-slate-200 dark:border-white/10 shadow-2xl rounded-2xl">
+        <div class="flex items-start gap-3">
+            <span id="confirmDialogIcon" class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"></span>
+            <div class="min-w-0">
+                <h3 id="confirmDialogTitle" class="text-base font-bold text-slate-900 dark:text-slate-100"></h3>
+                <p id="confirmDialogMessage" class="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed whitespace-pre-line"></p>
+            </div>
+        </div>
+        <div class="flex justify-end gap-2 mt-6">
+            <button type="button" id="confirmDialogCancel" class="btn-secondary text-xs">Cancel</button>
+            <button type="button" id="confirmDialogOk" class="text-xs"></button>
+        </div>
+    </div>
+</div>
+<script>
+(() => {
+    const dialog = document.getElementById('confirmDialog');
+    if (!dialog || dialog.dataset.ready) return;
+    dialog.dataset.ready = '1';
+    const title = document.getElementById('confirmDialogTitle');
+    const message = document.getElementById('confirmDialogMessage');
+    const icon = document.getElementById('confirmDialogIcon');
+    const ok = document.getElementById('confirmDialogOk');
+    const cancel = document.getElementById('confirmDialogCancel');
+    const tones = {
+        danger: { btn: 'px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold transition text-xs',
+                  icon: 'bg-red-100 text-red-600 dark:bg-red-950/80 dark:text-red-300', glyph: 'alert-triangle' },
+        primary: { btn: 'btn-primary text-xs',
+                   icon: 'bg-sky-100 text-sky-700 dark:bg-sky-950/80 dark:text-sky-300', glyph: 'help-circle' },
+    };
+    let pendingForm = null, returnFocus = null;
+
+    const close = () => {
+        dialog.classList.add('hidden'); dialog.classList.remove('flex');
+        dialog.setAttribute('aria-hidden', 'true');
+        pendingForm = null;
+        if (returnFocus) returnFocus.focus();
+    };
+    const open = (form, trigger) => {
+        const tone = tones[form.dataset.confirmTone] || tones.primary;
+        title.textContent = form.dataset.confirmTitle || 'Are you sure?';
+        message.textContent = form.dataset.confirmMessage || '';
+        ok.textContent = form.dataset.confirmOk || 'Confirm';
+        ok.className = tone.btn;
+        icon.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ' + tone.icon;
+        icon.innerHTML = '<i data-lucide="' + (form.dataset.confirmIcon || tone.glyph) + '" class="w-5 h-5"></i>';
+        if (window.lucide) lucide.createIcons();
+        pendingForm = form; returnFocus = trigger || document.activeElement;
+        dialog.classList.remove('hidden'); dialog.classList.add('flex');
+        dialog.setAttribute('aria-hidden', 'false');
+        cancel.focus();
+    };
+
+    document.addEventListener('submit', (e) => {
+        const form = e.target;
+        if (!form.matches('form[data-confirm-title]') || form.dataset.confirmed) return;
+        e.preventDefault();
+        open(form, e.submitter);
+    }, true);
+    ok.addEventListener('click', () => {
+        const form = pendingForm;
+        if (!form) return;
+        form.dataset.confirmed = '1';
+        ok.disabled = true;
+        close();
+        form.submit();
+    });
+    cancel.addEventListener('click', close);
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
+    document.addEventListener('keydown', (e) => {
+        if (dialog.classList.contains('hidden')) return;
+        if (e.key === 'Escape') close();
+        if (e.key === 'Tab') {  // keep focus inside the dialog
+            const items = [cancel, ok];
+            const i = items.indexOf(document.activeElement);
+            e.preventDefault();
+            items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+        }
+    });
+})();
+</script>

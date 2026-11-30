@@ -39,7 +39,7 @@
             Convert to Gym
         </a>
         {% elif lead.status != 'WON' %}
-        <form action="{% url 'crm:lead_convert' lead.id %}" method="POST" onsubmit="return confirm('Convert this lead into a registered customer?')">
+        <form action="{% url 'crm:lead_convert' lead.id %}" method="POST" data-confirm-title="Convert to customer?" data-confirm-message="{{ lead.company_name }} will be registered as a customer and the lead marked Won." data-confirm-ok="Convert" data-confirm-icon="award">
             {% csrf_token %}
             <button type="submit" class="btn-primary flex items-center gap-1.5 text-xs">
                 <i data-lucide="award" class="w-4 h-4"></i>
@@ -58,7 +58,7 @@
             Edit Lead
         </a>
         {% if can_delete %}
-        <form action="{% url 'crm:lead_delete' lead.id %}" method="POST" onsubmit="return confirm('Are you sure you want to permanently delete lead {{ lead.lead_number }} ({{ lead.company_name|escapejs }})? This action cannot be undone.');" class="inline">
+        <form action="{% url 'crm:lead_delete' lead.id %}" method="POST" data-confirm-title="Delete lead {{ lead.lead_number }}?" data-confirm-tone="danger" data-confirm-ok="Delete lead" data-confirm-icon="trash-2" data-confirm-message="{{ lead.company_name }} and its follow-up history will be permanently deleted. This can't be undone." class="inline">
             {% csrf_token %}
             <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-950/80 text-red-300 border border-red-800 text-xs font-semibold hover:bg-red-900 transition flex items-center gap-1.5" title="Delete Lead">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -498,12 +498,27 @@
                 <a href="{% url 'crm:lead_profit_trial' lead.id %}" class="btn-secondary text-xs">Start Trial</a>
                 <a href="{% url 'crm:lead_profit_convert' lead.id %}" class="btn-primary text-xs">Convert to Gym</a>
             {% elif not lead.sync_to_profit and lead.status != 'LOST' %}
-                <form method="POST" action="{% url 'crm:lead_profit_enable' lead.id %}">{% csrf_token %}
+                <form method="POST" action="{% url 'crm:lead_profit_enable' lead.id %}"
+                      data-confirm-title="Add {{ lead.company_name }} to the Gym CRM?" data-confirm-ok="Add to Gym CRM" data-confirm-icon="dumbbell"
+                      data-confirm-message="The lead and its follow-ups will be shared with the ProFit super admin, and future follow-ups will sync both ways. You can remove it later.">{% csrf_token %}
                     <button type="submit" class="btn-primary text-xs flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Add to Gym CRM</button>
+                </form>
+            {% endif %}
+            {% if lead.sync_to_profit and not lead.profit_gym_id %}
+                <form method="POST" action="{% url 'crm:lead_profit_disable' lead.id %}"
+                      data-confirm-title="Remove {{ lead.company_name }} from the Gym CRM?" data-confirm-ok="Remove from Gym CRM" data-confirm-tone="danger" data-confirm-icon="unlink"
+                      data-confirm-message="It becomes a normal lead here and stops syncing. ProFit closes its copy as Lost; its history is kept. You can add it back later.">{% csrf_token %}
+                    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-950/80 text-red-300 border border-red-800 text-xs font-semibold hover:bg-red-900 transition flex items-center gap-1.5">
+                        <i data-lucide="unlink" class="w-3.5 h-3.5"></i> Remove from Gym CRM
+                    </button>
                 </form>
             {% endif %}
         </div>
     </div>
+    {% if lead.sync_to_profit and lead.profit_gym_id %}
+    <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-3">This lead has a ProFit gym account, so it stays in the Gym CRM.</p>
+    {% endif %}
 </div>
 {% endif %}
+{% include 'crm/_confirm_dialog.html' %}
 {% endblock %}

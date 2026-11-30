@@ -108,7 +108,7 @@
                         <input type="text" name="token" class="form-control font-mono text-xs flex-1" value="{{ profit_config.token }}" autocomplete="off" spellcheck="false" placeholder="Paste the token from ProFit, or generate one">
                         <button type="submit" name="generate_token" value="1" class="btn-secondary text-xs whitespace-nowrap">Generate token</button>
                     </div>
-                    <span class="text-[11px] text-slate-400 mt-0.5 block">Must be exactly the same as in ProFit super admin › Gym CRM › Sync settings.</span>
+                    <span class="text-[11px] text-slate-400 mt-0.5 block">Must be exactly the same as in ProFit super admin › Settings › Integrations.</span>
                 </div>
                 <label class="col-span-2 flex items-center gap-2 text-xs cursor-pointer">
                     <input type="checkbox" name="enabled" {% if profit_config.enabled %}checked{% endif %}>

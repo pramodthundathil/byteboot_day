@@ -97,7 +97,7 @@ def company_settings(request):
             return redirect(f"{reverse('tenants:company_settings')}#profit-sync")
         config.save()
         if request.POST.get('generate_token'):
-            messages.success(request, "New token generated. Paste the same token in ProFit super admin › Gym CRM › Sync settings.")
+            messages.success(request, "New token generated. Paste the same token in ProFit super admin › Settings › Integrations.")
         elif request.POST.get('test'):
             ok, message = profit_sync.test_connection()
             (messages.success if ok else messages.error)(request, message)

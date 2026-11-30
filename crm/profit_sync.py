@@ -413,3 +413,26 @@ def remote_action(lead, action, extra):
         apply_followup_payload(data)
     push_lead(lead)  # flush any follow-ups that had not reached ProFit yet
     return lead
+
+
+def disable_sync(lead, staff_name=''):
+    """Turn a Gym CRM lead back into a normal lead.
+
+    ProFit closes its copy as Lost (history kept). The sync id is kept, so adding the
+    lead again later reconnects to the same ProFit record. Leads with a ProFit gym
+    can't be removed: the gym account depends on the link.
+    """
+    if lead.profit_gym_id:
+        raise SyncError(f'This lead has ProFit gym #{lead.profit_gym_id}, so it must stay in the Gym CRM.')
+    reached_profit = bool(lead.profit_last_synced_at or lead.followups.filter(
+        profit_sync_uid__isnull=False, profit_needs_sync=False).exists())
+    if reached_profit and lead.profit_sync_uid:
+        if not is_configured():
+            raise SyncError('ProFit is not connected, so it can\'t be told to close this lead. Connect it in Company Settings first.')
+        result = _post(f'leads/{lead.profit_sync_uid}/detach/', {'staff_name': staff_name})
+        for data in result.get('followups', []):
+            apply_followup_payload(data)
+    Lead.objects.filter(pk=lead.pk).update(sync_to_profit=False, profit_needs_sync=False)
+    LeadFollowup.objects.filter(lead=lead).update(profit_needs_sync=False)
+    lead.refresh_from_db()
+    return lead

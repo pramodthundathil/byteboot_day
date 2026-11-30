@@ -301,3 +301,64 @@ class LeadCreateGymSectionTests(TestCase):
             'company_name': 'Plain', 'contact_person': 'Ravi', 'phone': '1', 'after_save': 'convert'})
         lead = Lead.objects.get(company_name='Plain')
         self.assertRedirects(response, reverse('crm:lead_detail', args=[lead.id]), fetch_redirect_response=False)
+
+
+@mock.patch.dict('os.environ', ENV)
+class RemoveFromGymCrmTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(name='ByteBoot', code='BB', is_active=True)
+        self.user = User.objects.create_user('admin', password='pw', is_superuser=True, is_staff=True)
+        UserProfile.objects.create(user=self.user, active_company=self.company)
+        CompanyMembership.objects.create(user=self.user, company=self.company, role='COMPANY_ADMIN', is_active=True)
+        profit_sync.set_gym_crm_enabled(self.company, True)
+        self.client.force_login(self.user)
+        self.lead = Lead.objects.create(company=self.company, lead_number='LD-1', company_name='Iron Den',
+                                        contact_person='Asha', phone='9876543210')
+
+    def test_buttons_have_confirmation(self):
+        page = self.client.get(reverse('crm:lead_detail', args=[self.lead.id])).content.decode()
+        self.assertIn('data-confirm-title="Add Iron Den to the Gym CRM?"', page)
+        self.assertIn('id="confirmDialog"', page)
+        self.assertNotIn('return confirm(', page)  # styled dialog, not the browser popup
+        profit_sync.enable_sync(self.lead)
+        page = self.client.get(reverse('crm:lead_detail', args=[self.lead.id])).content.decode()
+        self.assertIn('data-confirm-title="Remove Iron Den from the Gym CRM?"', page)
+        self.assertIn('data-confirm-tone="danger"', page)
+
+    def test_remove_tells_profit_and_becomes_normal(self):
+        profit_sync.enable_sync(self.lead)
+        Lead.objects.filter(pk=self.lead.pk).update(profit_last_synced_at=timezone.now())
+        with mock.patch.object(profit_sync, '_post', return_value={'ok': True, 'followups': []}) as post:
+            self.client.post(reverse('crm:lead_profit_disable', args=[self.lead.id]))
+        self.assertTrue(post.call_args.args[0].endswith('/detach/'))
+        self.lead.refresh_from_db()
+        self.assertFalse(self.lead.sync_to_profit)
+        self.assertIsNotNone(self.lead.profit_sync_uid)  # kept so re-adding reconnects
+        page = self.client.get(reverse('crm:lead_detail', args=[self.lead.id]))
+        self.assertContains(page, 'Add to Gym CRM')
+
+    def test_never_synced_lead_removed_locally(self):
+        profit_sync.enable_sync(self.lead)
+        with mock.patch.object(profit_sync, '_post') as post:
+            self.client.post(reverse('crm:lead_profit_disable', args=[self.lead.id]))
+        post.assert_not_called()
+        self.lead.refresh_from_db()
+        self.assertFalse(self.lead.sync_to_profit)
+
+    def test_lead_with_gym_cannot_be_removed(self):
+        profit_sync.enable_sync(self.lead)
+        Lead.objects.filter(pk=self.lead.pk).update(profit_gym_id=5, status='TRIAL')
+        page = self.client.get(reverse('crm:lead_detail', args=[self.lead.id]))
+        self.assertNotContains(page, 'Remove from Gym CRM')
+        self.client.post(reverse('crm:lead_profit_disable', args=[self.lead.id]))
+        self.lead.refresh_from_db()
+        self.assertTrue(self.lead.sync_to_profit)
+
+    def test_profit_unreachable_keeps_lead_synced(self):
+        profit_sync.enable_sync(self.lead)
+        Lead.objects.filter(pk=self.lead.pk).update(profit_last_synced_at=timezone.now())
+        with mock.patch.object(profit_sync, '_post', side_effect=profit_sync.SyncError('ProFit could not be reached')):
+            response = self.client.post(reverse('crm:lead_profit_disable', args=[self.lead.id]), follow=True)
+        self.assertContains(response, 'Could not remove from Gym CRM')
+        self.lead.refresh_from_db()
+        self.assertTrue(self.lead.sync_to_profit)

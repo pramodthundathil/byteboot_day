@@ -1736,6 +1736,26 @@ def lead_profit_enable(request, lead_id):
     return redirect('crm:lead_detail', lead_id=lead.id)
 
 
+@login_required
+@require_permission('crm', 'edit')
+def lead_profit_disable(request, lead_id):
+    """Remove a lead from the Gym CRM and make it a normal lead again."""
+    lead = get_object_or_404(Lead, id=lead_id, company=request.company)
+    if request.method == 'POST' and lead.sync_to_profit:
+        try:
+            profit_sync.disable_sync(lead, staff_name=request.user.get_full_name() or request.user.username)
+        except profit_sync.SyncError as exc:
+            messages.error(request, f"Could not remove from Gym CRM: {exc}")
+        else:
+            AuditEvent.log(
+                company=request.company, actor=request.user, action='UPDATE', module='crm',
+                model_name='Lead', object_id=str(lead.id), object_repr=str(lead),
+                changes={'gym_crm': 'removed', 'sync_to_profit': False},
+            )
+            messages.success(request, f"{lead.company_name} is now a normal lead. ProFit closed its copy.")
+    return redirect('crm:lead_detail', lead_id=lead.id)
+
+
 def _profit_action_view(request, lead_id, action):
     company = request.company
     lead = get_object_or_404(Lead, id=lead_id, company=company)
