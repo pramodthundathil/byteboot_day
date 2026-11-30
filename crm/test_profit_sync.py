@@ -362,3 +362,36 @@ class RemoveFromGymCrmTests(TestCase):
         self.assertContains(response, 'Could not remove from Gym CRM')
         self.lead.refresh_from_db()
         self.assertTrue(self.lead.sync_to_profit)
+
+
+class ProfitClientHardeningTests(TestCase):
+    def test_headers_and_cloudflare_message(self):
+        import http.server, threading
+        seen = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                seen['ua'], seen['x'] = self.headers.get('User-Agent'), self.headers.get('X-CRM-Sync-Token')
+                self.send_response(403); self.send_header('Server', 'cloudflare'); self.end_headers()
+                self.wfile.write(b'error code: 1010')
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        from crm.models import ProfitSyncConfig
+        ProfitSyncConfig.objects.create(profit_url=f'http://127.0.0.1:{server.server_port}', token='tok')
+        ok, message = profit_sync.test_connection()
+        self.assertFalse(ok)
+        self.assertIn('Cloudflare blocked', message)
+        self.assertNotIn('Python-urllib', seen['ua'])
+        self.assertEqual(seen['x'], 'tok')
+
+    def test_inbound_accepts_x_token(self):
+        from crm.models import ProfitSyncConfig
+        ProfitSyncConfig.objects.create(profit_url='http://x', token='tok')
+        r = self.client.post('/crm-sync/ping/', '{}', content_type='application/json', HTTP_X_CRM_SYNC_TOKEN='tok')
+        self.assertEqual(r.status_code, 200)

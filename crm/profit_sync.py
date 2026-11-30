@@ -75,12 +75,7 @@ def test_connection():
     try:
         _post('ping/', {})
     except SyncError as exc:
-        text = str(exc)
-        if '401' in text or 'token' in text.lower():
-            return False, 'ProFit rejected the token. Use the same token in both apps.'
-        if '404' in text:
-            return False, 'ProFit was reached, but its sync endpoint was not found. Check the address.'
-        return False, text
+        return False, str(exc)
     return True, 'Connected to ProFit.'
 
 
@@ -304,23 +299,78 @@ def apply_followup_payload(data):
 
 # ---------------------------------------------------------------- outbound
 
+# Cloudflare (and some WAFs) block Python's default "Python-urllib" user agent with
+# a 403 "error code: 1010", so identify ourselves explicitly.
+USER_AGENT = 'ByteBoot-CRM-Sync/1.0 (+server-to-server)'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Don't follow redirects: urllib turns a redirected POST into a GET and drops the body."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f'Redirected to {newurl}', headers, fp)
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _describe_http_error(exc, body):
+    server = ' '.join(exc.headers.get_all('Server') or []).lower() if exc.headers else ''
+    location = exc.headers.get('Location', '') if exc.headers else ''
+    try:
+        message = json.loads(body or '{}').get('error')
+    except ValueError:
+        message = None
+    if exc.code in (301, 302, 303, 307, 308):
+        hint = ' Use the https:// address.' if location.startswith('https://') else ''
+        return f'ProFit redirected the request to {location or "another address"}.{hint} Enter the final address in Company Settings.'
+    if exc.code == 401:
+        return 'ProFit rejected the token. Use exactly the same token in both apps.'
+    if exc.code == 403 and ('cloudflare' in server or 'error code' in body):
+        return (f'Cloudflare blocked the request before it reached ProFit ({body.strip()[:80] or "403"}). '
+                'Allow server-to-server calls to /crm-sync/ in Cloudflare (WAF skip rule or turn off Browser Integrity Check for that path).')
+    if message:
+        return message  # ProFit's own explanation, e.g. "A gym with this email already exists."
+    if exc.code == 403:
+        return 'ProFit refused the request (403). A firewall or security rule is blocking /crm-sync/.'
+    if exc.code == 404:
+        return 'ProFit was reached, but /crm-sync/ was not found. Deploy the latest ProFit code and check the address.'
+    if exc.code == 405:
+        return 'ProFit answered 405: the request arrived as GET. Usually an http→https redirect; use the https:// address.'
+    if exc.code >= 500:
+        return f'ProFit had a server error (HTTP {exc.code}). Check its error log; run migrations there if needed.'
+    return f'ProFit returned HTTP {exc.code}.'
+
+
 def _post(path, payload):
+    token = sync_token()
     request = urllib.request.Request(
         f"{remote_url()}/crm-sync/{path}",
         data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json', 'Authorization': f"Bearer {sync_token()}"},
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': USER_AGENT,
+            'Authorization': f"Bearer {token}",
+            # Some servers (Apache/mod_wsgi, certain proxies) strip Authorization.
+            'X-CRM-Sync-Token': token,
+        },
         method='POST',
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with _opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             return json.loads(response.read() or b'{}')
     except urllib.error.HTTPError as exc:
         try:
-            message = json.loads(exc.read() or b'{}').get('error')
-        except ValueError:
-            message = None
-        raise SyncError(message or f'ProFit returned HTTP {exc.code}.')
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+            body = exc.read().decode(errors='replace')[:500]
+        except Exception:
+            body = ''
+        raise SyncError(_describe_http_error(exc, body))
+    except urllib.error.URLError as exc:
+        reason = str(getattr(exc, 'reason', exc))
+        if 'CERTIFICATE_VERIFY_FAILED' in reason:
+            raise SyncError(f"ProFit's SSL certificate could not be verified ({reason}). Fix the certificate chain on that server.")
+        raise SyncError(f'ProFit could not be reached at {remote_url()}: {reason}. Check the address, DNS and outbound HTTPS from this server.')
+    except (OSError, ValueError) as exc:
         raise SyncError(f'ProFit could not be reached: {exc}')
 
 

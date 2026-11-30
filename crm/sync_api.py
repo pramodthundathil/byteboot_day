@@ -18,7 +18,8 @@ def sync_endpoint(view):
         token = profit_sync.sync_token()
         if not token:
             return JsonResponse({'error': 'CRM sync is not configured on ByteBoot Day.'}, status=503)
-        sent = request.headers.get('Authorization', '').removeprefix('Bearer ').strip()
+        sent = (request.headers.get('X-CRM-Sync-Token')
+                or request.headers.get('Authorization', '').removeprefix('Bearer ')).strip()
         if not hmac.compare_digest(sent.encode(), token.encode()):
             return JsonResponse({'error': 'Invalid sync token.'}, status=401)
         try:
